@@ -8,6 +8,12 @@ Windows x64 便携视频下载器，支持 yt-dlp、抖音和 Behance 公开作�
 2. 双击根目录的 yt-dlp.exe（图形启动器）。首次启动联网从 [yt-dlp](https://github.com/yt-dlp/yt-dlp/releases) 和 [FFmpeg Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases) 下载 Windows 组件并校验 SHA-256。看到“组件已就绪”即可使用。失败时检查 GitHub 网络连接，再点开始下载重试。
 3. 粘贴链接，选择保存目录，点开始下载。抖音和 Behance 使用 Chrome 或 Edge，Behance 还需要 PATH 中可运行的 Node.js 22 或更新版本。浏览器要求验证时，请在浏览器中完成。
 
+## 自动匹配 Cookies
+
+首次打开软件后，将浏览器导出的 Netscape 格式 .txt 文件放入软件根目录的 Cookies 文件夹。登录方式选「Cookie 文件（自动匹配）」，粘贴视频链接即可查看匹配结果。文件名可自定。有效的手动选择优先，找不到时按修改时间从新到旧匹配文件内的域名。移动软件后可直接携带 Cookies 文件夹。
+
+此选项用于 yt-dlp 常规下载。抖音和 Behance 专用浏览器流程独立运行。匹配到域名不代表登录仍有效。请将 Cookies 保存在本机，避免提交或分享。
+
 ## 更新
 
 - **升级软件** 从本仓库最新正式 Release 获取清单和 ZIP，校验后替换界面和下载脚本。完成后重新打开。启动器有变动时需重新解压完整包。

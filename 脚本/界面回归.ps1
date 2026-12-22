@@ -10,9 +10,40 @@ $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefiniti
 . ([scriptblock]::Create($fn.Extent.Text))
 $setup=$source.Substring(0,$source.IndexOf('[Windows.Forms.Application]::Run'))
 $setup=$setup.Replace('$root = $PSScriptRoot','$root = $base').Replace("Join-Path `$configDir '保存目录","Join-Path `$testDir '保存目录").Replace("Join-Path `$configDir '网站Cookie","Join-Path `$testDir '网站Cookie").Replace("Join-Path `$configDir 'Cookie文件","Join-Path `$testDir 'Cookie文件")
+$setup=$setup.Replace('$appRoot = Split-Path $root -Parent','$appRoot = $testDir')
 . ([scriptblock]::Create($setup))
+function Test-Components {return $true}
 try {
     $form.Show()
+    $jar=Join-Path $testDir 'Cookies'
+    [void][IO.Directory]::CreateDirectory($jar)
+    $sample="# Netscape HTTP Cookie File`n#HttpOnly_.example.test`tTRUE`t/`tTRUE`t0`ttest`tfake"
+    [IO.File]::WriteAllText("$jar\任意名称.txt",$sample)
+    $urlBox.Text='https://player.example.test/watch'
+    if ($script:cookieFile -ne "$jar\任意名称.txt") {throw '目录匹配失败'}
+    $argsText=Download-Arguments $urlBox.Text $testDir $browserBox.SelectedItem $script:cookieFile
+    if (!$argsText.Contains('--cookies '+(Quote-Argument $script:cookieFile))) {throw '未传入下载引擎'}
+    [IO.File]::WriteAllText("$jar\任意名称.txt",$sample.Replace('.example.test','www.example.test').Replace('TRUE','FALSE'))
+    $urlBox.Text='https://example.test/'
+    if ($script:cookieFile) {throw '仅限 www 的记录不能用于主域名'}
+    $urlBox.Text='https://www.example.test/'
+    if (!$script:cookieFile) {throw '精确域名未匹配'}
+    [IO.File]::WriteAllText("$jar\任意名称.txt",$sample)
+    $urlBox.Text='https://player.example.test/watch'
+    $script:siteCookies['player.example.test']="$testDir\missing.txt"
+    [IO.File]::WriteAllText("$jar\new.txt",$sample)
+    [IO.File]::SetLastWriteTimeUtc("$jar\任意名称.txt",[DateTime]::UtcNow.AddHours(-1))
+    [IO.File]::WriteAllText("$jar\invalid.txt","invalid`n$sample")
+    Match-SiteCookie
+    if ($script:cookieFile -ne "$jar\new.txt") {throw '旧路径回退或新文件匹配失败'}
+    $script:siteCookies['player.example.test']="$jar\任意名称.txt"
+    Match-SiteCookie
+    if ($script:cookieFile -ne "$jar\任意名称.txt") {throw '手动选择优先级错误'}
+    $browserBox.SelectedIndex=0
+    if ($script:cookieFile) {throw '关闭登录仍匹配'}
+    $browserBox.SelectedIndex=2
+    $urlBox.Text='https://fakeexample.test/'
+    if ($script:cookieFile) {throw '跨域误匹配'}
     $project='https://www.behance.net/gallery/214876019/ARTE-A-Knitted-Christmas'
     $urlBox.Text=$project
     $urlBox.Select(5,0)
@@ -96,6 +127,10 @@ try {
 } finally {
     $form.Dispose()
     $timer.Dispose()
+    foreach ($name in '任意名称.txt','new.txt','invalid.txt') {[IO.File]::Delete("$testDir\Cookies\$name")}
+    foreach ($name in 'Cookies','配置') {
+        if ([IO.Directory]::Exists("$testDir\$name")) {[IO.Directory]::Delete("$testDir\$name")}
+    }
     foreach($file in 'fixture.txt','网站Cookie路径.json'){
         [IO.File]::Delete((Join-Path $testDir $file))
     }

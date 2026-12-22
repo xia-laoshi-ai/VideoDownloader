@@ -37,16 +37,16 @@ function Assert-CookieSite([string]$cookieFile, [string]$site) {
         $fields=$line.Split([char]9)
         if ($fields.Count -ne 7) { continue }
         $domain=$fields[0].TrimStart('.').ToLowerInvariant()
-        $normalized=$domain -replace '^www\.',''
-        if ($site -eq $normalized -or ($fields[1] -eq 'TRUE' -and $site.EndsWith('.'+$domain))) { $matched=$true; break }
+        if (!$domain.Contains('.') -or $fields[1] -notin 'TRUE','FALSE') {continue}
+        if ($site -eq $domain -or ($fields[1] -eq 'TRUE' -and $site.EndsWith('.'+$domain))) { $matched=$true; break }
     }
     if (!$matched) { throw "Cookie文件没有适用于 $site 的记录，请从当前网站重新导出。未保存此选择。" }
 }
 function Login-Arguments([string]$browser, [string]$cookieFile) {
     switch ($browser) {
         'Edge' { return ' --cookies-from-browser edge' }
-        '360浏览器（Cookie文件）' {
-            if (!(Test-Path -LiteralPath $cookieFile -PathType Leaf)) { throw '请先选择从360浏览器导出的 Netscape 格式 Cookie 文件。' }
+        'Cookie 文件（自动匹配）' {
+            if (!(Test-Path -LiteralPath $cookieFile -PathType Leaf)) { throw '请选择 Netscape 格式的 Cookie 文件。' }
             $reader = [IO.File]::OpenText($cookieFile)
             try { $header = $reader.ReadLine() } finally { $reader.Dispose() }
             if ($header -notmatch '^# (Netscape HTTP Cookie File|HTTP Cookie File)') { throw 'Cookie 文件格式不正确，需要 Netscape 格式文本文件。' }
@@ -59,7 +59,7 @@ function Download-Arguments([string]$url, [string]$folder, [string]$browser, [st
     $uri = $null
     if (![Uri]::TryCreate($url, [UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -notin @('http','https')) { throw '请粘贴完整的 http 或 https 视频链接。' }
     if (![IO.Path]::IsPathRooted($folder)) { throw '请选择完整的保存目录。' }
-    if ($browser -eq '360浏览器（Cookie文件）') { Assert-CookieSite $cookieFile (Site-Key $url) }
+    if ($browser -eq 'Cookie 文件（自动匹配）') { Assert-CookieSite $cookieFile $uri.DnsSafeHost.ToLowerInvariant() }
     return '--no-playlist --no-simulate --print "after_move:FINAL_FILE=%(filepath)s" --progress --newline --no-color --ffmpeg-location ' + (Quote-Argument $engine) + ' -f "bv*+ba/b" --merge-output-format mp4 --remux-video mp4 --no-overwrites -o "%(title)s.%(ext)s" -P ' + (Quote-Argument $folder) + (Login-Arguments $browser $cookieFile) + ' -- ' + (Quote-Argument $url)
 }
 if ($SelfTest) {
@@ -77,15 +77,15 @@ if ($SelfTest) {
     if ((Login-Arguments 'Edge' '') -ne ' --cookies-from-browser edge') { throw 'Edge参数测试失败' }
     if ((Login-Arguments '不使用' '') -ne '') { throw '无登录参数测试失败' }
     $missingRejected=$false
-    try { Login-Arguments '360浏览器（Cookie文件）' '' } catch { $missingRejected=$true }
+    try { Login-Arguments 'Cookie 文件（自动匹配）' '' } catch { $missingRejected=$true }
     if (!$missingRejected) { throw '缺失Cookie验证失败' }
     $fixture=[IO.Path]::GetTempFileName()
     try {
         [IO.File]::WriteAllText($fixture,"# Netscape HTTP Cookie File`r`n")
-        if (!(Login-Arguments '360浏览器（Cookie文件）' $fixture).Contains('--cookies "')) { throw 'Cookie参数测试失败' }
+        if (!(Login-Arguments 'Cookie 文件（自动匹配）' $fixture).Contains('--cookies "')) { throw 'Cookie参数测试失败' }
         [IO.File]::WriteAllText($fixture,'invalid')
         $invalidRejected=$false
-        try { Login-Arguments '360浏览器（Cookie文件）' $fixture } catch { $invalidRejected=$true }
+        try { Login-Arguments 'Cookie 文件（自动匹配）' $fixture } catch { $invalidRejected=$true }
         if (!$invalidRejected) { throw 'Cookie格式验证失败' }
     } finally { [IO.File]::Delete($fixture) }
     $a = Download-Arguments 'https://example.com/watch?v=1&x=2' 'E:\test folder'
@@ -201,7 +201,7 @@ $browse=Add-ItemControl Button '更改' 620 134 100 36 $right
 $browserBox=Add-ItemControl ComboBox '' 190 194 270 30
 $browserBox.DropDownStyle='DropDownList'
 $browserBox.FlatStyle='Flat'
-$browserBox.Items.AddRange(@('不使用','Edge','360浏览器（Cookie文件）'))
+$browserBox.Items.AddRange(@('不使用','Edge','Cookie 文件（自动匹配）'))
 $cookieButton=Add-ItemControl Button '选择文件' 620 190 100 36 $right
 $script:cookieFile=''
 $loginHint=Add-ItemControl Label '' 32 242 510 62 $stretch
@@ -230,21 +230,39 @@ if (!$script:siteCookies.ContainsKey('vimeo.com') -and (Test-Path -LiteralPath $
         $script:siteCookies['vimeo.com']=$savedCookiePath
     }
 }
-foreach ($site in @($script:siteCookies.Keys)) {
-    try { Assert-CookieSite $script:siteCookies[$site] $site }
-    catch { $script:siteCookies.Remove($site) }
+$cookieDir=Join-Path $appRoot 'Cookies'
+[void][IO.Directory]::CreateDirectory($cookieDir)
+function Find-SiteCookie($key,$domain) {
+    $saved=$script:siteCookies[$key]
+    if ($saved -and [IO.File]::Exists($saved)) {
+        try {
+            [void](Login-Arguments 'Cookie 文件（自动匹配）' $saved)
+            Assert-CookieSite $saved $domain
+            return $saved
+        } catch {}
+    }
+    $files=Get-ChildItem -LiteralPath $cookieDir -File -Filter '*.txt' -Attributes !ReparsePoint -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTimeUtc,Name -Descending
+    foreach ($file in $files) {
+        try {
+            [void](Login-Arguments 'Cookie 文件（自动匹配）' $file.FullName)
+            Assert-CookieSite $file.FullName $domain
+            return $file.FullName
+        } catch {continue}
+    }
 }
-[IO.File]::WriteAllText($siteCookieSettings,($script:siteCookies | ConvertTo-Json))
 function Match-SiteCookie {
     $script:cookieFile=''
+    if ($browserBox.SelectedIndex -ne 2) {return}
     $key=Site-Key $urlBox.Text.Trim()
-    if ($key -and $script:siteCookies.ContainsKey($key) -and (Test-Path -LiteralPath $script:siteCookies[$key] -PathType Leaf)) {
-        try { Assert-CookieSite $script:siteCookies[$key] $key; $script:cookieFile=$script:siteCookies[$key] } catch { }
+    if (!$key) {
+        $loginHint.Text='将 Netscape 格式的 .txt 文件放入 Cookies 文件夹，粘贴链接后自动匹配。'
+        return
     }
-    if ($browserBox.SelectedIndex -eq 2) {
-        if ($script:cookieFile) { $loginHint.Text=$key + ' · 已自动选择：' + [IO.Path]::GetFileName($script:cookieFile) }
-        else { $loginHint.Text='此网站尚无可用Cookie文件；可直接下载，需登录时再选文件。' }
-    }
+    $domain=([uri]$urlBox.Text.Trim()).DnsSafeHost.ToLowerInvariant()
+    $script:cookieFile=Find-SiteCookie $key $domain
+    if ($script:cookieFile) { $loginHint.Text=$key + ' · 已自动选择：' + [IO.Path]::GetFileName($script:cookieFile) }
+    else { $loginHint.Text='未匹配到 Cookie，可直接下载或手动选择文件。' }
 }
 $urlBox.Add_TextChanged({ Match-SiteCookie })
 $browserBox.Add_SelectedIndexChanged({ Match-SiteCookie })
@@ -259,8 +277,8 @@ $cookieButton.Add_Click({
             $dialog.FileName=[IO.Path]::GetFileName($script:cookieFile)
         }
         if ($dialog.ShowDialog() -eq 'OK') {
-            Login-Arguments '360浏览器（Cookie文件）' $dialog.FileName | Out-Null
-            Assert-CookieSite $dialog.FileName $key
+            Login-Arguments 'Cookie 文件（自动匹配）' $dialog.FileName | Out-Null
+            Assert-CookieSite $dialog.FileName ([uri]$urlBox.Text.Trim()).DnsSafeHost.ToLowerInvariant()
             $script:siteCookies[$key]=$dialog.FileName
             [IO.File]::WriteAllText($siteCookieSettings,($script:siteCookies | ConvertTo-Json))
             $script:cookieFile=$dialog.FileName
