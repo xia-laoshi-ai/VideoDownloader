@@ -1,0 +1,11 @@
+dist/
+????/
+??/
+Cookies/
+downloads/
+99_Build_Temp/
+backup/
+*.exe
+*.log
+*.bak
+*cookie*.txt

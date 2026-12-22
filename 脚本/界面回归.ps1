@@ -1,0 +1,105 @@
+﻿$ErrorActionPreference='Stop'
+$base=$PSScriptRoot
+$testDir=Join-Path $base ('99_Build_Temp\ui-'+[guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($testDir)
+$source=[IO.File]::ReadAllText("$base\视频下载器.ps1")
+$core=[IO.File]::ReadAllText("$base\抖音补丁\抖音下载.ps1")
+if ($core -match 'explorer\.exe') {throw '抖音任务自动打开目录'}
+$ast=[Management.Automation.Language.Parser]::ParseInput($core,[ref]$null,[ref]$null)
+$fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-VideoIds'},$true)
+. ([scriptblock]::Create($fn.Extent.Text))
+$setup=$source.Substring(0,$source.IndexOf('[Windows.Forms.Application]::Run'))
+$setup=$setup.Replace('$root = $PSScriptRoot','$root = $base').Replace("Join-Path `$configDir '保存目录","Join-Path `$testDir '保存目录").Replace("Join-Path `$configDir '网站Cookie","Join-Path `$testDir '网站Cookie").Replace("Join-Path `$configDir 'Cookie文件","Join-Path `$testDir 'Cookie文件")
+. ([scriptblock]::Create($setup))
+try {
+    $form.Show()
+    $project='https://www.behance.net/gallery/214876019/ARTE-A-Knitted-Christmas'
+    $urlBox.Text=$project
+    $urlBox.Select(5,0)
+    $keys=[Windows.Forms.Keys]
+    $event=New-Object Windows.Forms.KeyEventArgs ($keys::Control -bor $keys::A)
+    $keyDown=$urlBox.GetType().GetMethod('OnKeyDown',[Reflection.BindingFlags]'Instance,NonPublic')
+    [void]$keyDown.Invoke($urlBox,@($event.PSObject.BaseObject))
+    if ($urlBox.SelectedText -cne $project -or !$event.SuppressKeyPress) {throw 'Ctrl+A 未全选链接'}
+    $urlBox.SelectedText=''
+    if ($urlBox.Text) {throw '删除后仍有残留'}
+    $urlBox.Paste('https://example.org/new')
+    if ($urlBox.Text -cne 'https://example.org/new') {throw '替换链接失败'}
+    if ((Get-BehanceProject "$project`?tracking=1") -ne $project) {throw '作品地址识别失败'}
+    foreach ($other in 'https://behance.net.invalid/gallery/123','https://www.behance.net/user','https://example.org/gallery/123') {
+        if (Get-BehanceProject $other) {throw '非作品页被误识别'}
+    }
+    if (!$toggleLog -or $log.Visible -or !$paste) {throw '缺少粘贴或日志初始状态错误'}
+    $toggleLog.PerformClick()
+    if (!$log.Visible -or !$saveLog.Visible -or !$copyLog.Visible) {throw '日志未展开'}
+    $toggleLog.PerformClick()
+    $rng=New-Object Random 42
+    foreach($i in 1..100){
+        $id='77'+$rng.Next(10000000,99999999).ToString()+'123456789'
+        $share="https://www.douyin.com/jingxuan/search/test?modal_id=$id&type=general"
+        $direct="https://www.douyin.com/video/$id"
+        if (!(Test-DouyinUrl $share) -or ((Get-VideoIds "$share $direct") -join ',') -ne $id) {throw '分享链接或去重失败'}
+        $url="https://www.site$i.test/watch?a=$id&b=中文"
+        if ((Site-Key $url) -ne "site$i.test" -or !(Download-Arguments $url $testDir).EndsWith((Quote-Argument $url))) {throw '链接失真'}
+        if (Test-DouyinUrl "https://notdouyin.com/video/$id") {throw '相似域名被误判'}
+        if (!(Test-DouyinUrl "复制 https://v.douyin.com/a$i/ 抖音")) {throw '短链未识别'}
+        $batch=New-Object Text.StringBuilder
+        Add-DownloadLine "[OK] 已保存: $testDir\中文 $id.mp4 ($i MB)"
+        if ($script:resultPath -ne "$testDir\中文 $id.mp4") {throw '结果路径丢失'}
+        $fixture=Join-Path $testDir 'fixture.txt'
+        [IO.File]::WriteAllText($fixture,"# Netscape HTTP Cookie File`n#HttpOnly_.site$i.test`tTRUE`t/`tTRUE`t0`ttest`tfake")
+        Assert-CookieSite $fixture "sub.site$i.test"
+        $blocked=$false
+        try {Assert-CookieSite $fixture "fakesite$i.test"} catch {$blocked=$true}
+        if (!$blocked) {throw '跨站匹配'}
+        Set-DyUiState ($i%2 -eq 0)
+        if ($start.Enabled -eq $cancel.Enabled -or $paste.Enabled -ne $start.Enabled) {throw '运行状态错误'}
+    }
+    Set-DyUiState $false
+    foreach ($mode in 0,1,2) {
+        $browserBox.SelectedIndex=$mode
+        foreach ($busy in $true,$false) {
+            Set-DyUiState $busy
+            if ($cookieButton.Enabled -ne (!$busy -and $mode -eq 2) -or $cancel.Visible -ne $busy -or $start.Visible -eq $busy) {throw '登录或操作按钮状态错误'}
+        }
+    }
+    foreach ($ok in $false,$true) {
+        foreach ($stopped in $false,$true) {
+            $script:resultPath=$null
+            Show-DownloadResult $ok $stopped
+            if (($resultName.Text -eq '下载完成') -ne ($ok -and !$stopped)) {throw '完成状态错误'}
+        }
+    }
+    $urlBox.Text='https://www.example.com/video/123'
+    $folderBox.Text=$testDir
+    $batch=New-Object Text.StringBuilder
+    Add-DownloadLine "[OK] 已保存: $testDir\sample.mp4 (2.1 MB)"
+    if ($script:resultPath -ne "$testDir\sample.mp4") {throw '抖音结果路径'}
+    Add-DownloadLine "FINAL_FILE=$testDir\sample.mp4"
+    if ($script:resultPath -ne "$testDir\sample.mp4") {throw '普通结果路径'}
+    Set-DyUiState $true
+    Add-DownloadLine '[download]  37.5% of 20MiB at 2MiB/s ETA 00:06'
+    if (!$progressBar.Visible -or $progressBar.Value -ne 375) {throw '普通下载进度'}
+    Add-DownloadLine '[*]   试着下声音: test'
+    Add-DownloadLine 'DY_BYTES 128 512'
+    if ($progressBar.Value -ne 250 -or $resultName.Text -notmatch '音频') {throw '音频进度'}
+    Add-DownloadLine 'DY_BYTES 300 0'
+    if ($progressBar.Style -ne 'Marquee') {throw '未知大小显示'}
+    $script:lastActivity=[DateTime]::UtcNow.AddSeconds(-21)
+    Refresh-DownloadAge
+    if ($status.Text -notmatch '未收到') {throw '等待提示'}
+    Add-DownloadLine '[*]   合并画面与声音…'
+    if ($resultName.Text -notmatch '合并' -or $status.Text -match '未收到') {throw '阶段切换'}
+    Set-DyUiState $false
+    if ($progressBar.Visible -or $activityTimer.Enabled) {throw '结束未清理'}
+    '100 generated cases + progress OK'
+} finally {
+    $form.Dispose()
+    $timer.Dispose()
+    foreach($file in 'fixture.txt','网站Cookie路径.json'){
+        [IO.File]::Delete((Join-Path $testDir $file))
+    }
+    [IO.Directory]::Delete($testDir)
+}
+
+
