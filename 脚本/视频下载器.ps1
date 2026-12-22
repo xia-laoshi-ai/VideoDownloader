@@ -13,6 +13,12 @@ $exe = Join-Path $engine 'yt-dlp.exe'
 $settings = Join-Path $configDir '保存目录.txt'
 $cookieSettings = Join-Path $configDir 'Cookie文件路径.txt'
 $siteCookieSettings = Join-Path $configDir '网站Cookie路径.json'
+function Get-VimeoRetryUrl([string]$url,[string]$message) {
+    if ($message -notmatch '(?im)^ERROR: \[vimeo\].*(only works when logged-in|HTTP Error 403|verify you are human)') {return}
+    if ($url.Trim() -match '^https?://(?:www\.)?vimeo\.com/(\d+)/?(?:[?#].*)?$') {
+        return 'https://vimeo.com/'+$Matches[1]
+    }
+}
 function Get-BehanceProject([string]$url) {
     if ($url.Trim() -match '^https?://(?:www\.)?behance\.net/gallery/(\d+(?:/[^?#\s"]*)?)(?:[?#].*)?$') {
         return 'https://www.behance.net/gallery/'+$Matches[1]
@@ -580,10 +586,7 @@ $start.Add_Click({
         $info.RedirectStandardOutput=$true; $info.RedirectStandardError=$true
         $info.StandardOutputEncoding=[Text.Encoding]::UTF8; $info.StandardErrorEncoding=[Text.Encoding]::UTF8
         $info.EnvironmentVariables['PYTHONIOENCODING']='utf-8'
-        $script:process=New-Object Diagnostics.Process; $script:process.StartInfo=$info
-        $script:process.Start() | Out-Null
-        $script:outTask=$script:process.StandardOutput.ReadLineAsync()
-        $script:errTask=$script:process.StandardError.ReadLineAsync()
+        Start-DownloadProcess $info
         $script:cancelled=$false; $log.Clear(); $status.Text='正在下载…'; $start.Enabled=$false; $cancel.Enabled=$true; $browse.Enabled=$false; $folderBox.Enabled=$false; $urlBox.Enabled=$false
         $timer.Start()
         $browserBox.Enabled=$false; $cookieButton.Enabled=$false
@@ -591,6 +594,15 @@ $start.Add_Click({
         $checkUpdate.Enabled=$false
     } catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message,'无法开始下载') }
 })
+function Start-DownloadProcess($info) {
+    $child=New-Object Diagnostics.Process
+    $child.StartInfo=$info
+    [void]$child.Start()
+    if ($script:process) {$script:process.Dispose()}
+    $script:process=$child
+    $script:outTask=$child.StandardOutput.ReadLineAsync()
+    $script:errTask=$child.StandardError.ReadLineAsync()
+}
 $timer.Add_Tick({
     $batch=New-Object Text.StringBuilder
     foreach ($kind in @('outTask','errTask')) {
@@ -607,6 +619,25 @@ $timer.Add_Tick({
     }
     if ($batch.Length) {$log.AppendText($batch.ToString())}
     if ($script:process.HasExited -and $null -eq $script:outTask -and $null -eq $script:errTask) {
+        if (!$script:cancelled -and $script:process.ExitCode -ne 0 -and $script:process.StartInfo.FileName -eq $exe) {
+            $retryUrl=Get-VimeoRetryUrl $urlBox.Text $log.Text
+            if ($retryUrl) {
+                try {
+                    $retryInfo=New-Object Diagnostics.ProcessStartInfo
+                    $retryInfo.FileName=(Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+                    $retryInfo.Arguments=(Quote-Argument (Join-Path $root 'Behance.mjs'))+' '+(Quote-Argument $retryUrl)+' '+(Quote-Argument $folderBox.Text.Trim())
+                    $retryInfo.WorkingDirectory=$engine
+                    $retryInfo.UseShellExecute=$false
+                    $retryInfo.CreateNoWindow=$true
+                    $retryInfo.RedirectStandardOutput=$retryInfo.RedirectStandardError=$true
+                    $retryInfo.StandardOutputEncoding=$retryInfo.StandardErrorEncoding=[Text.Encoding]::UTF8
+                    Start-DownloadProcess $retryInfo
+                    Set-DownloadStage '正在加载 Vimeo 视频页面'
+                    $log.AppendText("[Vimeo] 正在使用浏览器重试。"+[Environment]::NewLine)
+                    return
+                } catch {$log.AppendText("无法启动 Vimeo 浏览器模式，请检查 Node.js。"+[Environment]::NewLine)}
+            }
+        }
         $timer.Stop()
         if ($script:cancelled) { $status.Text='已取消；部分下载文件可能保留，可重试续传。' }
         elseif ($script:process.ExitCode -eq 0) { $status.Text='下载完成，可以打开保存文件夹。' }

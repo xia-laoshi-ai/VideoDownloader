@@ -15,6 +15,12 @@ $setup=$setup.Replace('$appRoot = Split-Path $root -Parent','$appRoot = $testDir
 function Test-Components {return $true}
 try {
     $form.Show()
+    $loginError='ERROR: [vimeo] 123456: The web client only works when logged-in.'
+    if ((Get-VimeoRetryUrl 'https://www.vimeo.com/123456?share=copy' $loginError) -ne 'https://vimeo.com/123456') {throw 'Vimeo 重试地址错误'}
+    foreach ($other in 'https://vimeo.com.invalid/123456','https://vimeo.com/123456/private','https://player.vimeo.com/video/123456') {
+        if (Get-VimeoRetryUrl $other $loginError) {throw 'Vimeo 误重试'}
+    }
+    if (Get-VimeoRetryUrl 'https://vimeo.com/123456' 'ERROR: disk full') {throw '本地错误触发重试'}
     $jar=Join-Path $testDir 'Cookies'
     [void][IO.Directory]::CreateDirectory($jar)
     $sample="# Netscape HTTP Cookie File`n#HttpOnly_.example.test`tTRUE`t/`tTRUE`t0`ttest`tfake"

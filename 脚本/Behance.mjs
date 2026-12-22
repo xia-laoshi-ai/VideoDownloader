@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process'
+import {writeFileSync,appendFileSync,copyFileSync,constants} from 'node:fs'
 import {existsSync, mkdtempSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
@@ -23,6 +24,85 @@ function videos(sources) {
         }
     }
     return [...found.values()]
+}
+
+async function saveVimeo(call, page, folder) {
+    const id = new URL(page).pathname.split('/')[1]
+    async function evaluate(expression) {
+        const reply = await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true})
+        if (reply.exceptionDetails) throw Error('Vimeo 播放数据读取失败，请检查网络后重试')
+        return reply.result.value
+    }
+    const mediaUrl = value => {
+        const url = new URL(value)
+        if (url.protocol !== 'https:' || !url.hostname.endsWith('.vimeocdn.com')) throw Error('不支持此媒体来源')
+        return JSON.stringify(url.href)
+    }
+    let playlist, source, title
+    const checked = new Set()
+    for (let i=0;i<45 && !playlist;i++) {
+        await wait(1000)
+        const state = await evaluate('('+function () {
+            const video = document.querySelector('video')
+            if (!video) return null
+            if (video.paused && !video.currentTime) {
+                video.muted = true
+                video.play().catch(()=>{})
+            }
+            return {path:location.pathname,host:location.hostname,title:document.title,duration:video.duration,
+                lists:performance.getEntriesByType('resource').map(e=>e.name).filter(u=>u.includes('/playlist.json'))}
+        }+')()')
+        if (!state || !state.duration || !['vimeo.com','www.vimeo.com'].includes(state.host) ||
+            state.path.split('/')[1] !== id) continue
+        for (const url of state.lists) {
+            if (checked.has(url)) continue
+            const data = await evaluate('fetch('+mediaUrl(url)+').then(r=>r.json())')
+            checked.add(url)
+            if (!data.video?.some(v=>Math.abs(v.duration-state.duration)<0.6)) continue
+            playlist=data
+            source=new URL(data.base_url || '.',url)
+            title=state.title.split(' | Videos')[0].replace(/ on Vimeo$/,'').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').slice(0,115)
+            break
+        }
+    }
+    if (!playlist) throw Error('未识别到可播放的公开视频，请检查 Vimeo 页面权限')
+    const best = (tracks,codec) => tracks.filter(t=>codec.test(t.codecs) && t.init_segment && t.segments?.length)
+        .sort((a,b)=>b.bitrate-a.bitrate)[0]
+    const video=best(playlist.video,/^avc/)
+    const audio=best(playlist.audio || [],/^mp4a/)
+    if (!video || (playlist.audio?.length && !audio)) throw Error('不支持此视频的音画格式')
+    const dest=join(folder,title+' ['+id+'].mp4')
+    if (existsSync(dest)) throw Error('同名文件已存在，未覆盖')
+    const temp=mkdtempSync(join(folder,'.vimeo-'))
+    try {
+        const args=['-nostdin','-v','error','-n']
+        for (const track of [video,audio].filter(Boolean)) {
+            console.log(track===video?'试着下画面':'试着下声音')
+            const file=join(temp,track===video?'video.mp4':'audio.mp4')
+            writeFileSync(file,Buffer.from(track.init_segment,'base64'))
+            const base=new URL(track.base_url || '',source)
+            const total=track.segments.reduce((n,s)=>n+s.size,0)
+            let received=0
+            for (const part of track.segments) {
+                const url=mediaUrl(new URL(part.url,base))
+                const encoded=await evaluate('fetch('+url+').then(r=>{if(!r.ok) throw Error();return r.blob()}).then(blob=>new Promise((ok,fail)=>{const f=new FileReader();f.onload=()=>ok(f.result.split(",")[1]);f.onerror=fail;f.readAsDataURL(blob)}))')
+                const bytes=Buffer.from(encoded,'base64')
+                const range=new URL(part.url,base).searchParams.get('range')?.match(/^(\d+)-(\d+)$/)
+                const expected=range ? Number(range[2])-Number(range[1])+1 : part.size
+                if (bytes.length!==expected) throw Error('视频分段不完整')
+                appendFileSync(file,bytes)
+                received+=part.size
+                console.log('DY_BYTES '+received+' '+total)
+            }
+            args.push('-i',file)
+        }
+        console.log('合并画面与声音')
+        const output=join(temp,'result.mp4')
+        const proc=spawn(join(process.cwd(),'ffmpeg.exe'),[...args,'-c','copy',output],{windowsHide:true,stdio:'inherit'})
+        if ((await once(proc,'exit'))[0]!==0) throw Error('视频合并失败')
+        copyFileSync(output,dest,constants.COPYFILE_EXCL)
+        console.log('FINAL_FILE='+dest)
+    } finally {rmSync(temp,{recursive:true,force:true})}
 }
 
 async function readProject(page) {
@@ -63,6 +143,7 @@ async function readProject(page) {
         const tab = targetInfos.find(t => t.type==='page') ?? await call('Target.createTarget',{url:'about:blank'})
         sessionId = (await call('Target.attachToTarget',{targetId:tab.targetId,flatten:true})).sessionId
         await call('Page.navigate',{url:page})
+        if (new URL(page).hostname==='vimeo.com') return await saveVimeo(call,page,process.argv[3])
         let previous = ''
         for (let i=0;i<45;i++) {
             await wait(1000)
@@ -86,6 +167,11 @@ async function readProject(page) {
 
 async function main() {
     const page = process.argv[2]
+    if (/^https:\/\/vimeo\.com\/\d+$/.test(page)) {
+        console.log('[Vimeo] 正在加载视频页面')
+        await readProject(page)
+        return
+    }
     if (!/^https:\/\/(?:www\.)?behance\.net\/gallery\/\d+(?:\/[^?#]*)?$/i.test(page)) throw Error('无效的 Behance 作品链接')
     console.log('[Behance] 正在加载视频页面')
     const links = await readProject(page)
