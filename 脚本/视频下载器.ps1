@@ -103,7 +103,7 @@ if ($SelfTest) {
     'SelfTest OK'; exit
 }
 $form = New-Object Windows.Forms.Form
-$form.Text='视频下载器  v'+[IO.File]::ReadAllText("$root\version.txt").Trim()+'   ·   作者：海派小朋友Leo'
+$form.Text='视频下载器  v'+[IO.File]::ReadAllText("$root\version.txt").Trim()
 $launcherPath=Join-Path $appRoot 'yt-dlp.exe'
 [void][IO.Directory]::CreateDirectory($configDir)
 if (Test-Path -LiteralPath $launcherPath -PathType Leaf) {$form.Icon=[Drawing.Icon]::ExtractAssociatedIcon($launcherPath)}
@@ -151,6 +151,11 @@ function Set-RoundedEdge($control) {
 }
 $stretch='Top, Left, Right'
 $right='Top, Right'
+$credit=Add-ItemControl Label '作者：海派小朋友Leo' 490 20 240 26 $right
+$credit.Font=New-Object Drawing.Font('Microsoft YaHei UI',9,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Point)
+$credit.TextAlign='MiddleRight'
+$credit.ForeColor='#69788D'
+$credit.BringToFront()
 $title=Add-ItemControl Label '视频链接' 30 15 200 34
 $title.Font=New-Object Drawing.Font('Microsoft YaHei UI',14,[Drawing.FontStyle]::Bold)
 $form.Add_Paint({
