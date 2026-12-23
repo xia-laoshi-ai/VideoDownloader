@@ -1,4 +1,4 @@
-import {spawn} from 'node:child_process'
+import {spawn,execFileSync} from 'node:child_process'
 import {writeFileSync,appendFileSync,copyFileSync,constants} from 'node:fs'
 import {existsSync, mkdtempSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
@@ -50,12 +50,18 @@ async function saveVimeo(call, page, folder) {
                 video.play().catch(()=>{})
             }
             return {path:location.pathname,host:location.hostname,title:document.title,duration:video.duration,
-                lists:performance.getEntriesByType('resource').map(e=>e.name).filter(u=>u.includes('/playlist.json'))}
+                lists:performance.getEntriesByType('resource').map(e=>e.name).filter(u=>/\/playlist\.(json|m3u8)(?:\?|$)/.test(u))}
         }+')()')
         if (!state || !state.duration || !['vimeo.com','www.vimeo.com'].includes(state.host) ||
             state.path.split('/')[1] !== id) continue
         for (const url of state.lists) {
             if (checked.has(url)) continue
+            if (new URL(url).pathname.endsWith('/playlist.m3u8')) {
+                mediaUrl(url)
+                playlist={hls:url,duration:state.duration}
+                title=state.title.split(' | Videos')[0].replace(/ on Vimeo$/,'').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').slice(0,115)
+                break
+            }
             const data = await evaluate('fetch('+mediaUrl(url)+').then(r=>r.json())')
             checked.add(url)
             if (!data.video?.some(v=>Math.abs(v.duration-state.duration)<0.6)) continue
@@ -66,6 +72,7 @@ async function saveVimeo(call, page, folder) {
         }
     }
     if (!playlist) throw Error('未识别到可播放的公开视频，请检查 Vimeo 页面权限')
+    if (playlist.hls) return saveHls(playlist.hls,page,folder,title,id,playlist.duration)
     const best = (tracks,codec) => tracks.filter(t=>codec.test(t.codecs) && t.init_segment && t.segments?.length)
         .sort((a,b)=>b.bitrate-a.bitrate)[0]
     const video=best(playlist.video,/^avc/)
@@ -189,3 +196,42 @@ async function main() {
     if (failed) throw Error('共 '+links.length+' 段，失败 '+failed+' 段')
 }
 main().catch(error=>{console.error('ERROR: '+error.message);process.exitCode=1})
+
+async function saveHls(url,page,folder,title,id,duration) {
+    const dest=join(folder,title+' ['+id+'].mp4')
+    if (existsSync(dest)) throw Error('同名文件已存在，未覆盖')
+    const temp=mkdtempSync(join(folder,'.vimeo-'))
+    try {
+        console.log('[Vimeo] 正在下载 HLS 视频')
+        const task=spawn(join(process.cwd(),'yt-dlp.exe'),['--ignore-config','--no-playlist',
+            '--ffmpeg-location',process.cwd(),'--referer',page,'--quiet','--progress','--newline',
+            '--progress-template','download:DY_BYTES %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate|0)s',
+            '--abort-on-unavailable-fragments','-N','4','-f','bv*+ba/b','--merge-output-format','mp4',
+            '--remux-video','mp4','-P',temp,'-o','video.%(ext)s','-a','-'],
+            {windowsHide:true,stdio:['pipe','pipe','pipe']})
+        task.stdin.on('error',()=>{})
+        task.stdin.end(url+'\n')
+        let failed=''
+        task.stderr.on('data',chunk=>{failed+=chunk.toString().match(/HTTP Error \d+|Unsupported URL|No video formats|Invalid URL/g)?.[0] || ''})
+        let buffer=''
+        task.stdout.on('data',chunk=>{
+            const rows=(buffer+chunk).split('\n')
+            buffer=rows.pop()
+            for (const row of rows) if (/^DY_BYTES \d+ \d+\s*$/.test(row)) console.log(row.trim())
+        })
+        if ((await once(task,'close'))[0]!==0 || !existsSync(join(temp,'video.mp4')))
+            throw Error('HLS 下载失败，请检查网络或播放权限 '+failed.slice(0,24))
+        const output=join(temp,'video.mp4')
+        verifyDuration(output,duration)
+        copyFileSync(output,dest,constants.COPYFILE_EXCL)
+        console.log('FINAL_FILE='+dest)
+    } finally {rmSync(temp,{recursive:true,force:true})}
+}
+
+function verifyDuration(file,duration) {
+    const actual=Number(execFileSync(join(process.cwd(),'ffprobe.exe'),
+        ['-v','error','-select_streams','v:0','-show_entries','stream=duration','-of','csv=p=0',file],
+        {windowsHide:true,encoding:'utf8'}))
+    if (!Number.isFinite(actual) || Math.abs(actual-duration)>0.6)
+        throw Error('下载的视频时长与播放器不符，请重试')
+}

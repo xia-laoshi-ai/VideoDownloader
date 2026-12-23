@@ -103,7 +103,7 @@ if ($SelfTest) {
     'SelfTest OK'; exit
 }
 $form = New-Object Windows.Forms.Form
-$form.Text='视频下载器  v'+[IO.File]::ReadAllText("$root\version.txt").Trim()
+$form.Text='视频下载器  v'+[IO.File]::ReadAllText("$root\version.txt").Trim()+'   ·   作者：海派小朋友Leo'
 $launcherPath=Join-Path $appRoot 'yt-dlp.exe'
 [void][IO.Directory]::CreateDirectory($configDir)
 if (Test-Path -LiteralPath $launcherPath -PathType Leaf) {$form.Icon=[Drawing.Icon]::ExtractAssociatedIcon($launcherPath)}

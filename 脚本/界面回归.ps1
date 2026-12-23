@@ -15,6 +15,7 @@ $setup=$setup.Replace('$appRoot = Split-Path $root -Parent','$appRoot = $testDir
 function Test-Components {return $true}
 try {
     $form.Show()
+    if (-not $form.Text.EndsWith("作者：海派小朋友Leo")) {throw "窗口缺少作者署名"}
     $loginError='ERROR: [vimeo] 123456: The web client only works when logged-in.'
     if ((Get-VimeoRetryUrl 'https://www.vimeo.com/123456?share=copy' $loginError) -ne 'https://vimeo.com/123456') {throw 'Vimeo 重试地址错误'}
     foreach ($other in 'https://vimeo.com.invalid/123456','https://vimeo.com/123456/private','https://player.vimeo.com/video/123456') {
