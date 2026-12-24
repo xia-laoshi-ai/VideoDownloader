@@ -180,11 +180,11 @@ async function downloadImages(note,folder) {
     }
 }
 async function readNote(call) {
-    for(let i=0;i<60;i++){
+    for(let i=0;i<12;i++){
         await wait(1000)
         const {result}=await call('Runtime.evaluate',{expression:'('+noteData+')()',returnByValue:true})
         if(result.value) return result.value
-        if(i===5) console.log('[小红书] 如需登录或验证，请在打开的浏览器内完成')
+        if(i===5) console.log('[小红书] 正在后台读取笔记，请稍候')
     }
     throw Error('未读取到笔记，请确认链接完整、已登录且能查看该笔记')
 }
@@ -194,7 +194,7 @@ async function readProject(page,xhs=false) {
             join(dir,'Microsoft/Edge/Application/msedge.exe')]).find(existsSync)
     if (!browser) throw Error('需要 Chrome 或 Edge 才能打开作品')
     const profile = mkdtempSync(join(tmpdir(),'behance-'))
-    const child = spawn(browser, ['--no-first-run','--no-default-browser-check','--disable-extensions',
+    const child = spawn(browser, ['--headless=new','--no-first-run','--no-default-browser-check','--disable-extensions',
         '--remote-debugging-pipe','--user-data-dir='+profile,'about:blank'],
         {stdio:['ignore','ignore','ignore','pipe','pipe']})
     const closed = once(child,'close')
@@ -246,7 +246,7 @@ async function readProject(page,xhs=false) {
             const list = videos(result.value || [])
             if (list.length && i>=3 && previous===list.join('\n')) return list
             previous=list.join('\n')
-            if (i===6) console.log('[Behance] 请在浏览器中确认作品已打开，必要时完成验证')
+            if (i===6) console.log('[Behance] 正在后台加载作品')
         }
         throw Error('未找到支持的视频，请确认项目可访问并包含公开播放器')
     } finally {
@@ -264,7 +264,7 @@ async function main() {
     if (/^https:\/\/(?:(?:www\.|m\.)?xiaohongshu\.com|(?:www\.)?xhslink\.com)\//i.test(page)){
         console.log('[小红书] 正在识别笔记')
         const note=await readProject(page,true).catch(()=>{
-            console.log('[小红书] 浏览器未识别笔记，尝试原视频下载方式')
+            console.log('[小红书] 未识别到笔记，正在直接尝试视频下载')
             return {video:true,page}
         })
         if(!note.video) return downloadImages(note,process.argv[3])
@@ -274,7 +274,7 @@ async function main() {
             '--no-overwrites','-P',process.argv[3],'-o','%(title)s.%(ext)s',...process.argv.slice(4),'--',note.page],
             {windowsHide:true,stdio:'inherit'})
         process.exitCode=(await once(task,'exit'))[0]??1
-        if(process.exitCode) throw Error('小红书下载失败，请确认笔记链接有效、登录状态正常且允许访问')
+        if(process.exitCode) throw Error('小红书下载失败，请在浏览器确认链接可访问，完成登录或验证后更新 Cookies 再试')
         return
     }
     if (/^https:\/\/vimeo\.com\/\d+$/.test(page)) {

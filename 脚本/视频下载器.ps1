@@ -464,7 +464,7 @@ function Add-DownloadLine([string]$line) {
                 Set-DownloadStage '正在获取视频信息'
                 break
             }
-            '^\[Behance\] 请在浏览器' {Set-DownloadStage '请查看浏览器窗口' '等待作品加载或验证'; break}
+            '^\[Behance\] 正在后台加载' {Set-DownloadStage '正在后台加载' '等待作品加载或验证'; break}
             '^\[Behance\] 正在加载' {Set-DownloadStage '正在加载 Behance 作品'; break}
             '^\[download\]\s+(\d+(?:\.\d+)?)%(.*)' {
                 $detail=$Matches[2].Trim() -replace '^of\s+','总计 ' -replace '\s+at\s+',' · ' -replace ' ETA ',' · 剩余 '
@@ -475,7 +475,7 @@ function Add-DownloadLine([string]$line) {
             '试着下画面|^\[download\] Destination' {Set-DownloadStage '正在下载视频'; break}
             '合并画面与声音|^\[Merger\]' {Set-DownloadStage '正在合并音视频'; break}
             '^\[(VideoRemuxer|Fixup\w*)\]|^\[OK\] 已保存|^FINAL_FILE=' {Set-DownloadStage '正在整理文件'; break}
-            '验证码/登录框|已等 \d+ 秒' {Set-DownloadStage '等待浏览器确认' '请查看浏览器窗口'; break}
+            '正在后台重试' {Set-DownloadStage '正在后台重试' '正在后台加载'; break}
             '页面加载中|^\[\*\] 打开 |Downloading webpage' {Set-DownloadStage '正在加载视频页面'; break}
             '候选地址|Downloading .*JSON|Downloading .*manifest' {Set-DownloadStage '正在获取视频信息'; break}
             'Retrying|刷新一次再试' {Set-DownloadStage '正在重试'; break}
@@ -664,7 +664,7 @@ $timer.Add_Tick({
                     $retryInfo.StandardOutputEncoding=$retryInfo.StandardErrorEncoding=[Text.Encoding]::UTF8
                     Start-DownloadProcess $retryInfo
                     Set-DownloadStage '正在加载 Vimeo 视频页面'
-                    $log.AppendText("[Vimeo] 正在使用浏览器重试。"+[Environment]::NewLine)
+                    $log.AppendText("[Vimeo] 正在后台重试。"+[Environment]::NewLine)
                     return
                 } catch {$log.AppendText("无法启动 Vimeo 浏览器模式，请检查 Node.js。"+[Environment]::NewLine)}
             }

@@ -7,7 +7,7 @@
   可选参数：
     -OutDir "D:\目录"   保存到指定目录（默认读同目录 保存目录.txt，没写就用桌面）
     -ParseOnly          只解析链接，不下载（用来确认能不能认出视频 ID）
-    -Visible            直接开可见浏览器窗口（默认无头，拿不到地址才自动转可见）
+    -Visible            兼容旧参数，始终后台运行
 #>
 param(
     [Parameter(Position = 0)][string]$Url = '',
@@ -485,37 +485,18 @@ foreach ($id in $ids) {
     Write-Step "打开 $pageUrl"
     $ctx = $null
     try {
-        $ctx = Get-Candidates $pageUrl (-not $Visible)
+        $ctx = Get-Candidates $pageUrl $true
         if ($ctx) { $cands = $ctx.Urls } else { $cands = New-Object 'System.Collections.Generic.List[string]' }
-        if ($cands.Count -eq 0 -and (-not $Visible)) {
-            Write-Warn2 '无头模式没拿到地址，换可见窗口重试（可能需要登录/过验证）'
+        if ($cands.Count -eq 0) {
+            Write-Warn2 '未获取播放地址，正在后台重试'
             Stop-Browser $ctx.Proc
             Start-Sleep -Seconds 1
-            $ctx = Get-Candidates $pageUrl $false
+            $ctx = Get-Candidates $pageUrl $true
             if ($ctx) { $cands = $ctx.Urls } else { $cands = New-Object 'System.Collections.Generic.List[string]' }
             if (-not $ctx) {
                 Write-Err2 '浏览器起不来（可能是安全软件拦截，或 Chrome 被占用）。'
                 $failCount++
                 continue
-            }
-            if (-not $cands -or $cands.Count -eq 0) {
-                Write-Warn2 '浏览器窗口已打开：如果出现验证码/登录框，请在窗口里点掉或扫码登录，然后按一下播放。'
-                Write-Warn2 '脚本每 10 秒重试一次，最多等 60 秒…'
-                for ($k = 0; $k -lt 6; $k++) {
-                    Start-Sleep -Seconds 10
-                    $script:events.Clear()
-                    $res = Invoke-Cdp 'Runtime.evaluate' @{ expression = $probeJs; returnByValue = $true }
-                    if (-not $res) { continue }
-                    if ($res.result -and $res.result.result -and $res.result.result.value) {
-                        try {
-                            $data = $res.result.result.value | ConvertFrom-Json
-                            if ($data.title -and -not $ctx.Title) { $ctx.Title = $data.title }
-                            foreach ($u in $data.urls) { if (-not $cands.Contains($u)) { $cands.Add($u) } }
-                        } catch {}
-                    }
-                    if ($cands.Count -gt 0) { Write-Ok '抓到了'; break }
-                    Write-Step ("  已等 {0} 秒，还没抓到…" -f (($k + 1) * 10))
-                }
             }
         }
 

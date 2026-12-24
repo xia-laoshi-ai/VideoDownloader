@@ -6,7 +6,7 @@ Windows x64 便携视频下载器，支持 yt-dlp、抖音和 Behance 公开作�
 
 1. 从 [最新正式版](https://github.com/xia-laoshi-ai/VideoDownloader/releases/latest/download/VideoDownloader.zip) 下载 VideoDownloader.zip，完整解压到可写目录。
 2. 双击根目录的 yt-dlp.exe（图形启动器）。首次启动联网从 [yt-dlp](https://github.com/yt-dlp/yt-dlp/releases) 和 [FFmpeg Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases) 下载 Windows 组件并校验 SHA-256。看到“组件已就绪”即可使用。失败时检查 GitHub 网络连接，再点开始下载重试。
-3. 粘贴链接，选择保存目录，点开始下载。Vimeo 公开作品直链遇到登录或验证类错误时会自动重试一次。抖音、Behance 和 Vimeo 浏览器重试使用 Chrome 或 Edge，Behance 和 Vimeo 重试还需要 PATH 中可运行的 Node.js 22 或更新版本。浏览器要求验证时，请在浏览器中完成。
+3. 粘贴链接，选择保存目录，点开始下载。Vimeo 公开作品直链遇到登录或验证类错误时会自动重试一次。抖音、小红书、Behance 和 Vimeo 重试在后台运行 Chrome 或 Edge，不弹出浏览器窗口。小红书、Behance 和 Vimeo 重试需要 Node.js 22 或更新版本。网站要求登录或验证时，下载可能失败，请自行在浏览器确认访问权限后重试。
 
 ## 自动匹配 Cookies
 
