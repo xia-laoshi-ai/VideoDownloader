@@ -1,6 +1,6 @@
 import {spawn,execFileSync} from 'node:child_process'
 import {readFileSync,writeFileSync,appendFileSync,copyFileSync,constants} from 'node:fs'
-import {existsSync, mkdtempSync, rmSync} from 'node:fs'
+import {mkdirSync,existsSync, mkdtempSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {once} from 'node:events'
@@ -124,11 +124,19 @@ function noteData() {
         img.urlDefault,img.infoList?.find(i=>i.imageScene==='WB_DFT')?.url,img.url,img.urlPre
     ].filter(Boolean))])}
 }
-function imageName(title,index) {
-    return Array.from(title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g,'_')).slice(0,90).join('')+'_'+String(index).padStart(2,'0')
+function imageTitle(title) {
+    const name=Array.from(title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g,'_')).slice(0,80).join('').replace(/[. ]+$/,'') || '小红书'
+    return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)?'_'+name:name
+}
+function jpg(bytes,ext) {
+    if(ext==='jpg') return bytes
+    return execFileSync(join(process.cwd(),'ffmpeg.exe'),['-v','error','-i','pipe:0','-frames:v','1',
+        '-c:v','mjpeg','-q:v','2','-pix_fmt','yuvj444p','-f','image2pipe','pipe:1'],
+        {input:bytes,windowsHide:true,maxBuffer:64*1024*1024,stdio:['pipe','pipe','ignore']})
 }
 async function downloadImages(note,folder) {
     const total=note.images.length
+    const title=imageTitle(note.title)
     console.log('XHS_IMAGES 0 '+total)
     for (const [i,links] of note.images.entries()) {
         let bytes,ext
@@ -148,11 +156,23 @@ async function downloadImages(note,folder) {
             } catch {}
         }
         if (!ext) throw Error('第 '+(i+1)+' 张图片下载失败，已保留前 '+i+' 张')
-        const name=imageName(note.title,i+1)
+        let data
+        try {
+            data=jpg(bytes,ext)
+            if(data.readUInt16BE()!==0xffd8) throw Error()
+        } catch {throw Error('第 '+(i+1)+' 张图片转为 JPG 失败')}
+        if(total>1 && i===0) {
+            for(let n=1;;n++) {
+                const dir=join(folder,title+(n===1?'':' ('+n+')'))
+                try {mkdirSync(dir);folder=dir;break}
+                catch(e){if(e.code!=='EEXIST') throw Error('无法创建笔记文件夹，请检查保存位置')}
+            }
+        }
+        const name=title+'_'+String(i+1).padStart(2,'0')
         let file
         for(let n=1;;n++) {
-            file=join(folder,name+(n===1?'':' ('+n+')')+'.'+ext)
-            try {writeFileSync(file,bytes,{flag:'wx'});break}
+            file=join(folder,name+(n===1?'':' ('+n+')')+'.jpg')
+            try {writeFileSync(file,data,{flag:'wx'});break}
             catch(e){if(e.code!=='EEXIST') throw Error('图片保存失败，请检查目录、空间和文件名长度')}
         }
         console.log('XHS_IMAGES '+(i+1)+' '+total)

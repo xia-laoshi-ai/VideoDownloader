@@ -339,7 +339,7 @@ Set-RoundedEdge $preview
 $preview.Visible=$false
 $resultName=Add-ItemControl Label '准备就绪' 32 336 525 34 $stretch
 $resultName.Font=New-Object Drawing.Font('Microsoft YaHei UI',12,[Drawing.FontStyle]::Bold)
-$status=Add-ItemControl Label '视频默认 MP4 · 小红书图文按标题保存图片' 32 370 525 40 $stretch
+$status=Add-ItemControl Label '视频默认 MP4 · 小红书图片保存为 JPG · 多图自动建文件夹' 32 370 525 40 $stretch
 $status.ForeColor='#48566B'
 $open=Add-ItemControl Button '打开文件夹' 585 352 145 40 $right
 $toggleLog=Add-ItemControl Button '›  下载日志' 30 442 120 36
@@ -379,7 +379,8 @@ function Show-DownloadResult([bool]$success,[bool]$cancelled) {
     try {
         if (![IO.Path]::IsPathRooted($script:resultPath)) {return}
         $parent=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($script:resultPath))
-        if ($parent.TrimEnd('\') -ne [IO.Path]::GetFullPath($script:resultFolder).TrimEnd('\')) {return}
+        $baseDir=if ($script:imageCount -gt 1) {[IO.Path]::GetDirectoryName($parent)} else {$parent}
+        if (!$baseDir -or $baseDir.TrimEnd('\') -ne [IO.Path]::GetFullPath($script:resultFolder).TrimEnd('\')) {return}
         $file=Get-Item -LiteralPath $script:resultPath -ErrorAction Stop
         $resultName.Text=$file.Name
         $status.Text='✓  下载完成 · {0:N1} MB' -f ($file.Length/1MB)
