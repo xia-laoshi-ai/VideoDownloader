@@ -1,5 +1,5 @@
 import {spawn,execFileSync} from 'node:child_process'
-import {writeFileSync,appendFileSync,copyFileSync,constants} from 'node:fs'
+import {readFileSync,writeFileSync,appendFileSync,copyFileSync,constants} from 'node:fs'
 import {existsSync, mkdtempSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
@@ -112,11 +112,67 @@ async function saveVimeo(call, page, folder) {
     } finally {rmSync(temp,{recursive:true,force:true})}
 }
 
-async function readProject(page) {
+function noteData() {
+    if (!/^(www\.|m\.)?xiaohongshu\.com$/.test(location.hostname)) return
+    const id=location.pathname.split('/').filter(Boolean).at(-1)
+    const state=window.__INITIAL_STATE__
+    const note=state?.note?.noteDetailMap?.[id]?.note || state?.noteData?.data?.noteData
+    if (!note || (note.noteId && note.noteId!==id)) return
+    if (note.type==='video') return {video:true,page:location.href}
+    if (!note.imageList?.length) return
+    return {title:note.title || id,images:note.imageList.map(img=>[...new Set([
+        img.urlDefault,img.infoList?.find(i=>i.imageScene==='WB_DFT')?.url,img.url,img.urlPre
+    ].filter(Boolean))])}
+}
+function imageName(title,index) {
+    return Array.from(title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g,'_')).slice(0,90).join('')+'_'+String(index).padStart(2,'0')
+}
+async function downloadImages(note,folder) {
+    const total=note.images.length
+    console.log('XHS_IMAGES 0 '+total)
+    for (const [i,links] of note.images.entries()) {
+        let bytes,ext
+        for (const link of links) {
+            try {
+                const u=new URL(link,'https://www.xiaohongshu.com')
+                if (!u.hostname.endsWith('.xhscdn.com') || u.port || !/^https?:$/.test(u.protocol)) continue
+                u.protocol='https:'
+                const res=await fetch(u,{headers:{Referer:'https://www.xiaohongshu.com/'},redirect:'error',signal:AbortSignal.timeout(25000)})
+                if (!res.ok) continue
+                bytes=Buffer.from(await res.arrayBuffer())
+                const sig=bytes.toString('hex',0,12)
+                ext=sig.startsWith('ffd8ff')?'jpg':sig.startsWith('89504e470d0a1a0a')?'png':
+                    /^52494646........57454250/.test(sig)?'webp':sig.startsWith('47494638')?'gif':
+                    sig.endsWith('6674797061766966')?'avif':null
+                if (ext) break
+            } catch {}
+        }
+        if (!ext) throw Error('第 '+(i+1)+' 张图片下载失败，已保留前 '+i+' 张')
+        const name=imageName(note.title,i+1)
+        let file
+        for(let n=1;;n++) {
+            file=join(folder,name+(n===1?'':' ('+n+')')+'.'+ext)
+            try {writeFileSync(file,bytes,{flag:'wx'});break}
+            catch(e){if(e.code!=='EEXIST') throw Error('图片保存失败，请检查目录、空间和文件名长度')}
+        }
+        console.log('XHS_IMAGES '+(i+1)+' '+total)
+        if (i+1===total) console.log('FINAL_FILE='+file)
+    }
+}
+async function readNote(call) {
+    for(let i=0;i<60;i++){
+        await wait(1000)
+        const {result}=await call('Runtime.evaluate',{expression:'('+noteData+')()',returnByValue:true})
+        if(result.value) return result.value
+        if(i===5) console.log('[小红书] 如需登录或验证，请在打开的浏览器内完成')
+    }
+    throw Error('未读取到笔记，请确认链接完整、已登录且能查看该笔记')
+}
+async function readProject(page,xhs=false) {
     const browser = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
         .filter(Boolean).flatMap(dir => [join(dir,'Google/Chrome/Application/chrome.exe'),
             join(dir,'Microsoft/Edge/Application/msedge.exe')]).find(existsSync)
-    if (!browser) throw Error('需要 Chrome 或 Edge 才能打开 Behance 作品')
+    if (!browser) throw Error('需要 Chrome 或 Edge 才能打开作品')
     const profile = mkdtempSync(join(tmpdir(),'behance-'))
     const child = spawn(browser, ['--no-first-run','--no-default-browser-check','--disable-extensions',
         '--remote-debugging-pipe','--user-data-dir='+profile,'about:blank'],
@@ -149,7 +205,18 @@ async function readProject(page) {
         const {targetInfos} = await call('Target.getTargets')
         const tab = targetInfos.find(t => t.type==='page') ?? await call('Target.createTarget',{url:'about:blank'})
         sessionId = (await call('Target.attachToTarget',{targetId:tab.targetId,flatten:true})).sessionId
+        if(xhs && process.argv[4]==='--cookies'){
+            const cookies=[]
+            for(const row of readFileSync(process.argv[5],'utf8').split(/\r?\n/)){
+                const [domain,sub,path,secure,expires,name,value]=row.replace(/^#HttpOnly_/,'').split('\t')
+                if(!/^\.?(www\.)?xiaohongshu\.com$/i.test(domain)||!name||!value||(+expires>0 && +expires<Date.now()/1000)) continue
+                cookies.push({name,value,path,secure:secure==='TRUE',httpOnly:row.startsWith('#HttpOnly_'),
+                    ...(sub==='TRUE'?{domain}:{url:'https://'+domain.replace(/^\./,'')+'/'})})
+            }
+            if(cookies.length) await call('Network.setCookies',{cookies})
+        }
         await call('Page.navigate',{url:page})
+        if(xhs) return await readNote(call)
         if (new URL(page).hostname==='vimeo.com') return await saveVimeo(call,page,process.argv[3])
         let previous = ''
         for (let i=0;i<45;i++) {
@@ -174,6 +241,22 @@ async function readProject(page) {
 
 async function main() {
     const page = process.argv[2]
+    if (/^https:\/\/(?:(?:www\.|m\.)?xiaohongshu\.com|(?:www\.)?xhslink\.com)\//i.test(page)){
+        console.log('[小红书] 正在识别笔记')
+        const note=await readProject(page,true).catch(()=>{
+            console.log('[小红书] 浏览器未识别笔记，尝试原视频下载方式')
+            return {video:true,page}
+        })
+        if(!note.video) return downloadImages(note,process.argv[3])
+        const task=spawn(join(process.cwd(),'yt-dlp.exe'),['--ignore-config','--encoding','utf-8','--no-playlist',
+            '--no-simulate','--newline','--progress','--no-color','--print','after_move:FINAL_FILE=%(filepath)s',
+            '--ffmpeg-location',process.cwd(),'-f','bv*+ba/b','--merge-output-format','mp4','--remux-video','mp4',
+            '--no-overwrites','-P',process.argv[3],'-o','%(title)s.%(ext)s',...process.argv.slice(4),'--',note.page],
+            {windowsHide:true,stdio:'inherit'})
+        process.exitCode=(await once(task,'exit'))[0]??1
+        if(process.exitCode) throw Error('小红书下载失败，请确认笔记链接有效、登录状态正常且允许访问')
+        return
+    }
     if (/^https:\/\/vimeo\.com\/\d+$/.test(page)) {
         console.log('[Vimeo] 正在加载视频页面')
         await readProject(page)

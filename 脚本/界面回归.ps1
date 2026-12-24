@@ -15,6 +15,10 @@ $setup=$setup.Replace('$appRoot = Split-Path $root -Parent','$appRoot = $testDir
 function Test-Components {return $true}
 try {
     $form.Show()
+    if ((Get-XhsLink '分享 http://xhslink.com/o/abc 打开') -ne 'https://xhslink.com/o/abc' -or (Get-XhsLink 'https://www.xiaohongshu.com.invalid/explore/abc')) {throw '小红书链接识别错误'}
+    if ((Site-Key 'https://xhslink.com/a/123') -ne 'xiaohongshu.com') {throw '短链 Cookie 错误'}
+    Add-DownloadLine 'XHS_IMAGES 2 4'
+    if ($progressBar.Value -ne 500) {throw '图片进度错误'}
     if ($form.Text.Contains("海派小朋友Leo") -or $credit.Text -ne "作者：海派小朋友Leo" -or $credit.Font.SizeInPoints -ne 9 -or -not $credit.Visible -or $credit.Right -ne ($form.ClientSize.Width-30)) {throw "右上角署名不符合预览"}
     $loginError='ERROR: [vimeo] 123456: The web client only works when logged-in.'
     if ((Get-VimeoRetryUrl 'https://www.vimeo.com/123456?share=copy' $loginError) -ne 'https://vimeo.com/123456') {throw 'Vimeo 重试地址错误'}

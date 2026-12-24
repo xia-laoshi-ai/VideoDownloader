@@ -24,7 +24,17 @@ function Get-BehanceProject([string]$url) {
         return 'https://www.behance.net/gallery/'+$Matches[1]
     }
 }
+function Get-XhsLink([string]$text) {
+    if ($text -match '(?i)(?:^|\s)(https?://(?:(?:www\.)?xhslink\.com/|(?:www\.|m\.)?xiaohongshu\.com/(?:explore/|discovery/item/|user/profile/[\da-f]+/))[^\s"<>，。]+)') {
+        return ($Matches[1] -replace '^http:', 'https:')
+    }
+}
+function Cookie-Domain([string]$url) {
+    if (Get-XhsLink $url) {return 'www.xiaohongshu.com'}
+    return ([uri]$url).DnsSafeHost.ToLowerInvariant()
+}
 function Site-Key([string]$url) {
+    if (Get-XhsLink $url) {return 'xiaohongshu.com'}
     $siteUri=$null
     if ([Uri]::TryCreate($url,[UriKind]::Absolute,[ref]$siteUri) -and $siteUri.Scheme -in @('http','https')) {
         return ($siteUri.DnsSafeHost.ToLowerInvariant() -replace '^www\.','')
@@ -156,7 +166,7 @@ $credit.Font=New-Object Drawing.Font('Microsoft YaHei UI',9,[Drawing.FontStyle]:
 $credit.TextAlign='MiddleRight'
 $credit.ForeColor='#69788D'
 $credit.BringToFront()
-$title=Add-ItemControl Label '视频链接' 30 15 200 34
+$title=Add-ItemControl Label '视频或图文链接' 30 15 200 34
 $title.Font=New-Object Drawing.Font('Microsoft YaHei UI',14,[Drawing.FontStyle]::Bold)
 $form.Add_Paint({
     param($sender,$paint)
@@ -217,7 +227,7 @@ $cookieButton=Add-ItemControl Button '选择文件' 620 190 100 36 $right
 $script:cookieFile=''
 $loginHint=Add-ItemControl Label '' 32 242 510 62 $stretch
 $loginHint.ForeColor='#48566B'
-$urlBox.AccessibleName='视频链接'
+$urlBox.AccessibleName='视频或图文链接'
 $folderBox.AccessibleName='保存位置'
 $browserBox.AccessibleName='登录方式'
 
@@ -270,7 +280,7 @@ function Match-SiteCookie {
         $loginHint.Text='将 Netscape 格式的 .txt 文件放入 Cookies 文件夹，粘贴链接后自动匹配。'
         return
     }
-    $domain=([uri]$urlBox.Text.Trim()).DnsSafeHost.ToLowerInvariant()
+    $domain=(Cookie-Domain $urlBox.Text.Trim())
     $script:cookieFile=Find-SiteCookie $key $domain
     if ($script:cookieFile) { $loginHint.Text=$key + ' · 已自动选择：' + [IO.Path]::GetFileName($script:cookieFile) }
     else { $loginHint.Text='未匹配到 Cookie，可直接下载或手动选择文件。' }
@@ -289,7 +299,7 @@ $cookieButton.Add_Click({
         }
         if ($dialog.ShowDialog() -eq 'OK') {
             Login-Arguments 'Cookie 文件（自动匹配）' $dialog.FileName | Out-Null
-            Assert-CookieSite $dialog.FileName ([uri]$urlBox.Text.Trim()).DnsSafeHost.ToLowerInvariant()
+            Assert-CookieSite $dialog.FileName (Cookie-Domain $urlBox.Text.Trim())
             $script:siteCookies[$key]=$dialog.FileName
             [IO.File]::WriteAllText($siteCookieSettings,($script:siteCookies | ConvertTo-Json))
             $script:cookieFile=$dialog.FileName
@@ -315,7 +325,7 @@ $start.Add_EnabledChanged({
         Set-DownloadStage '正在解析链接'
         $activityTimer.Start()
         $preview.Visible=$false
-        $script:resultPath=$null
+        $script:resultPath=$null; $script:imageCount=0
         $script:resultFolder=$folderBox.Text.Trim()
     } else {
         $activityTimer.Stop()
@@ -329,7 +339,7 @@ Set-RoundedEdge $preview
 $preview.Visible=$false
 $resultName=Add-ItemControl Label '准备就绪' 32 336 525 34 $stretch
 $resultName.Font=New-Object Drawing.Font('Microsoft YaHei UI',12,[Drawing.FontStyle]::Bold)
-$status=Add-ItemControl Label '默认最佳画质 · MP4' 32 370 525 40 $stretch
+$status=Add-ItemControl Label '视频默认 MP4 · 小红书图文按标题保存图片' 32 370 525 40 $stretch
 $status.ForeColor='#48566B'
 $open=Add-ItemControl Button '打开文件夹' 585 352 145 40 $right
 $toggleLog=Add-ItemControl Button '›  下载日志' 30 442 120 36
@@ -375,6 +385,7 @@ function Show-DownloadResult([bool]$success,[bool]$cancelled) {
         $status.Text='✓  下载完成 · {0:N1} MB' -f ($file.Length/1MB)
         $script:resultFolder=$file.DirectoryName
         $info=New-Object Diagnostics.ProcessStartInfo
+        if ($script:imageCount) {$status.Text="✓  已保存 $script:imageCount 张图片"}
         $info.FileName=Join-Path $engine 'ffmpeg.exe'
         $info.Arguments='-nostdin -loglevel error -protocol_whitelist file -i '+(Quote-Argument $file.FullName)+' -frames:v 1 -vf scale=272:152:force_original_aspect_ratio=decrease -f image2pipe -vcodec mjpeg -'
         $info.UseShellExecute=$false
@@ -431,6 +442,11 @@ function Set-DownloadStage($stage,$detail='处理中',[double]$percent=-1) {
     Refresh-DownloadAge
 }
 function Add-DownloadLine([string]$line) {
+    if ($line -match '^XHS_IMAGES (\d+) ([1-9]\d*)$') {
+        $script:imageCount=[int]$Matches[2]
+        Set-DownloadStage "小红书图片 $($Matches[1]) / $script:imageCount" '按笔记顺序保存' (100.0*[int]$Matches[1]/$script:imageCount)
+        return
+    }
     if ($line -match '^DY_BYTES (\d+) (\d+)$') {
         $received=[long]$Matches[1]
         $size=[long]$Matches[2]
@@ -568,11 +584,20 @@ $start.Add_Click({
         if (!(Test-Components)) {Start-VersionTask $true '安装组件'; return}
         $project=Get-BehanceProject $urlBox.Text
         $program=$exe
+        $xhs=Get-XhsLink $urlBox.Text
+        if ($xhs) {
+            Match-SiteCookie
+            $project=$xhs
+        }
         if ($project) {
             $program=(Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
             $folder=$folderBox.Text.Trim()
             if (![IO.Path]::IsPathRooted($folder)) {throw '请选择完整的保存目录。'}
             $arguments=(Quote-Argument (Join-Path $root 'Behance.mjs'))+' '+(Quote-Argument $project)+' '+(Quote-Argument $folder)
+            if ($xhs) {
+                if ($script:cookieFile) {$arguments+=' --cookies '+(Quote-Argument $script:cookieFile)}
+                elseif ($browserBox.SelectedIndex -eq 1) {$arguments+=' --cookies-from-browser edge'}
+            }
         } else {
             Match-SiteCookie
             $loginChoice=[string]$browserBox.SelectedItem
